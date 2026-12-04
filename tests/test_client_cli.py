@@ -73,3 +73,81 @@ def test_client_imports_nothing_heavy():
             "bad = [m for m in ('torch', 'numpy', 'pymupdf', 'transformers', 'unilib.search', 'unilib.index') "
             "if m in sys.modules]; assert not bad, bad")
     subprocess.run([sys.executable, "-c", code], check=True)
+
+
+def _fake_server(states):
+    from mcp.server.mcpserver import MCPServer
+
+    m = MCPServer("fake")
+    it = iter(states)
+
+    @m.tool()
+    def index_start(full: bool = False) -> str:
+        return "job j1 started"
+
+    @m.tool()
+    def index_status(job: str) -> str:
+        return next(it)
+
+    return m
+
+
+def _use(monkeypatch, tmp_path, server):
+    import contextlib
+
+    from mcp import Client
+
+    tok = tmp_path / "tok"
+    tok.write_text("t\n")
+    (tmp_path / "client.toml").write_text(f'[server]\nurl = "http://h/mcp"\ntoken_file = "{tok}"\n')
+    seen = []
+
+    @contextlib.asynccontextmanager
+    async def fake_open(url, token):
+        seen.append((url, token))
+        async with Client(server) as c:
+            yield c
+
+    monkeypatch.setattr(client_cli, "_open_client", fake_open)
+    monkeypatch.setattr(client_cli, "POLL_S", 0)
+    return seen
+
+
+def test_index_prints_progress_and_summary(tmp_path, capsys, monkeypatch):
+    seen = _use(monkeypatch, tmp_path, _fake_server(
+        ["running [0/3]", "running [0/3]", "running [2/3]", "ok\nadded 3, updated 0"]))
+    assert client_cli.main(["index"]) == 0
+    assert capsys.readouterr().out == "job j1 started\n[0/3]\n[2/3]\nadded 3, updated 0\n"
+    assert seen == [("http://h/mcp", "t")]
+
+
+def test_index_failure_exits_1(tmp_path, capsys, monkeypatch):
+    _use(monkeypatch, tmp_path, _fake_server(["failed\nIndex failed: RuntimeError: x"]))
+    assert client_cli.main(["index"]) == 1
+    assert "Index failed" in capsys.readouterr().out
+
+
+def test_index_unknown_job_exits_1(tmp_path, monkeypatch):
+    _use(monkeypatch, tmp_path, _fake_server(["unknown job j1 (server restarted?)"]))
+    assert client_cli.main(["index"]) == 1
+
+
+def test_index_unknown_library_exits_2(tmp_path, capsys, monkeypatch):
+    _use(monkeypatch, tmp_path, _fake_server([]))
+    assert client_cli.main(["index", "--library", "nope"]) == 2
+    assert "unknown library nope" in capsys.readouterr().err
+
+
+def test_index_unreachable_server_exits_1(tmp_path, capsys, monkeypatch):
+    import contextlib
+
+    _use(monkeypatch, tmp_path, _fake_server([]))
+
+    @contextlib.asynccontextmanager
+    async def refused(url, token):
+        raise ExceptionGroup("unhandled errors in a TaskGroup", [ConnectionError("401 Unauthorized")])
+        yield
+
+    monkeypatch.setattr(client_cli, "_open_client", refused)
+    assert client_cli.main(["index"]) == 1
+    assert "cannot reach the unilib server at http://h/mcp: 401 Unauthorized" in capsys.readouterr().err

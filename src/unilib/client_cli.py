@@ -2,13 +2,16 @@
 
 Imports nothing heavy, so it installs without the `server` extra. Paths come from the client
 config (`~/.config/unilib/client.toml`, or $UNILIB_CLIENT_CONFIG): [papers] for Zotero, [webdav]
-for `drop`.
+for `drop`, [server] for `index`.
 """
 from __future__ import annotations
 
 import argparse
+import asyncio
 import base64
+import contextlib
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -16,9 +19,11 @@ from pathlib import Path
 
 from . import zotero
 from .bibcheck import check_bib, format_report
-from .config import client_papers, client_webdav
+from .config import client_papers, client_server, client_webdav
 
 DROP_SUFFIXES = {".pdf", ".pptx", ".ipynb"}
+POLL_S = 2.0
+LOST_S = 30.0  # give up after this long without reaching the server
 
 
 def cmd_check_bib(args) -> int:
@@ -92,6 +97,67 @@ def cmd_drop(args) -> int:
     return 1 if errors else 0
 
 
+@contextlib.asynccontextmanager
+async def _open_client(url: str, token: str):
+    import httpx2
+    from mcp import Client
+    from mcp.client.streamable_http import streamable_http_client
+
+    async with httpx2.AsyncClient(headers={"Authorization": f"Bearer {token}"}, timeout=30) as http:
+        async with Client(streamable_http_client(url, http_client=http)) as c:
+            yield c
+
+
+def _text(result) -> str:
+    return "\n".join(getattr(c, "text", "") for c in result.content).strip()
+
+
+async def _follow(url: str, token: str, full: bool) -> int:
+    async with _open_client(url, token) as c:
+        started = _text(await c.call_tool("index_start", {"full": full}))
+        print(started, flush=True)
+        job = started.split()[1]
+        last, lost_since = None, None
+        while True:
+            try:
+                status = _text(await c.call_tool("index_status", {"job": job}))
+                lost_since = None
+            except Exception as e:  # a network blip: retry for LOST_S
+                lost_since = lost_since or time.monotonic()
+                if time.monotonic() - lost_since > LOST_S:
+                    print(f"lost the server: {e}", file=sys.stderr)
+                    return 1
+                await asyncio.sleep(POLL_S)
+                continue
+            head, _, rest = status.partition("\n")
+            if head.startswith("running"):
+                prog = head.removeprefix("running").strip()
+                if prog != last:
+                    print(prog, flush=True)
+                    last = prog
+                await asyncio.sleep(POLL_S)
+                continue
+            if head in ("ok", "failed"):
+                print(rest, flush=True)
+                return 0 if head == "ok" else 1
+            print(status, file=sys.stderr)  # unknown job: the server restarted
+            return 1
+
+
+def cmd_index(args) -> int:
+    """Index the server's library and follow the job, printing [done/total] (for cc-progress)."""
+    srv = client_server()
+    url = srv.endpoint(args.library)
+    token = srv.token_file.read_text().strip()
+    try:
+        return asyncio.run(_follow(url, token, args.full))
+    except Exception as e:  # connection refused, 401, …: the MCP client wraps them in groups
+        while isinstance(e, BaseExceptionGroup) and len(e.exceptions) == 1:
+            e = e.exceptions[0]
+        print(f"cannot reach the unilib server at {url}: {e}", file=sys.stderr)
+        return 1
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="unilib-client", description="unilib tools that act on this machine")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -99,6 +165,11 @@ def build_parser() -> argparse.ArgumentParser:
     s = sub.add_parser("drop", help="upload PDF/PPTX/.ipynb files to the server's _ingest/ (WebDAV)")
     s.add_argument("files", nargs="+", type=Path)
     s.set_defaults(func=cmd_drop)
+
+    s = sub.add_parser("index", help="index the server's library, printing [done/total] (for cc-progress)")
+    s.add_argument("--library", help="another library on the server, e.g. eng (default: the main one)")
+    s.add_argument("--full", action="store_true", help="rebuild the whole index (slow)")
+    s.set_defaults(func=cmd_index)
 
     s = sub.add_parser("check-bib", help="check a .bib against Crossref/OpenAlex")
     s.add_argument("file", type=Path)

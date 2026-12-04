@@ -146,3 +146,19 @@ def test_paper_rel_and_file_roundtrip(lib, tmp_path):
 
 def test_papers_code_constant():
     assert PAPERS == "PAPERS"
+
+
+def test_client_server(tmp_path):
+    from unilib.config import client_server
+
+    cfg = tmp_path / "c.toml"
+    cfg.write_text('[server]\nurl = "http://h/mcp"\ntoken_file = "/t"\n'
+                   '[server.libraries]\nunilib-eng = "http://h/eng/mcp"\n')
+    s = client_server(cfg)
+    assert s.endpoint(None) == "http://h/mcp"
+    assert s.endpoint("eng") == s.endpoint("unilib-eng") == "http://h/eng/mcp"
+    with pytest.raises(ValueError, match="unknown library x"):
+        s.endpoint("x")
+    cfg.write_text("[papers]\n")
+    with pytest.raises(ValueError, match=r"\[server\] needs url and token_file"):
+        client_server(cfg)

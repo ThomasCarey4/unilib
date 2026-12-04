@@ -295,6 +295,31 @@ def client_webdav(path: Path | None = None) -> WebDav:
     return WebDav(w["url"].rstrip("/"), w["user"], Path(w["password_file"]).expanduser())
 
 
+@dataclass(frozen=True)
+class ServerConfig:
+    url: str  # the main library's MCP endpoint
+    token_file: Path
+    libraries: dict[str, str]  # the other libraries' endpoints, by MCP server name (unilib-eng)
+
+    def endpoint(self, name: str | None) -> str:
+        """`name` None is the main library; `eng` and `unilib-eng` both name the same one."""
+        if name is None:
+            return self.url
+        for key in (name, f"unilib-{name}"):
+            if key in self.libraries:
+                return self.libraries[key]
+        raise ValueError(f"unknown library {name}; known: {', '.join(sorted(self.libraries)) or 'none'}")
+
+
+def client_server(path: Path | None = None) -> ServerConfig:
+    """The unilib server's MCP endpoints and token: [server] of the client config."""
+    data, path = _client_toml(path)
+    s = data.get("server")
+    if not s or not all(s.get(k) for k in ("url", "token_file")):
+        raise ValueError(f"{path}: [server] needs url and token_file")
+    return ServerConfig(s["url"], Path(s["token_file"]).expanduser(), dict(s.get("libraries", {})))
+
+
 def valid_report_name(name: str) -> bool:
     return _REPORT_NAME.fullmatch(name) is not None
 
