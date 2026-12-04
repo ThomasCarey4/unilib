@@ -572,3 +572,16 @@ def test_skipped_book_pages_not_indexed(lib):
     assert n_pages == 3
     again = index_library(lib, FakeEmbedder(), log=_quiet)
     assert (again.added, again.updated, again.removed, again.unchanged) == (0, 0, 0, 1)
+
+
+def test_progress_counts_every_file(lib):
+    make_pdf(lib / SCI / "L01_A.pdf", ["alpha"])
+    make_pdf(lib / SCI / "L02_B.pdf", ["beta"])
+    make_pdf(lib / KRR / "L01_C.pdf", ["gamma"])
+    calls = []
+    index_library(lib, FakeEmbedder(), log=lambda _: None, progress=lambda d, t: calls.append((d, t)))
+    assert calls[0] == (0, 3) and calls[-1] == (3, 3)
+    assert [d for d, _ in calls] == [0, 1, 2, 3]
+    calls.clear()  # second run: all unchanged, still counted
+    index_library(lib, FakeEmbedder(), log=lambda _: None, progress=lambda d, t: calls.append((d, t)))
+    assert calls[-1] == (3, 3)

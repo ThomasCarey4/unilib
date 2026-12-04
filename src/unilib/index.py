@@ -347,7 +347,8 @@ def _write_doc(conn: sqlite3.Connection, module_code: str, rel: str, digest: str
 
 
 def index_library(root: Path, embedder: Embedder, full: bool = False,
-                  log: Callable[[str], None] = print) -> IndexStats:
+                  log: Callable[[str], None] = print,
+                  progress: Callable[[int, int], None] | None = None) -> IndexStats:
     modules = load_modules(root)
     sources = load_sources(root)  # before opening the DB: a bad sources.toml stops the run
     conn = connect(root)
@@ -458,43 +459,63 @@ def index_library(root: Path, embedder: Embedder, full: bool = False,
             stats.pages += prep.n_pages
             log(f"indexed {rel}")
 
-        for module in modules:
-            for pdf in module_docs(root, module):
-                rel = pdf.relative_to(root).as_posix()
-                index_one(pdf, rel, module.code, src=doc_source(sources, pdf, rel))
-
+        docs = [(pdf, module) for module in modules for pdf in module_docs(root, module)]
         papers = load_papers(root)
+        found = _paper_entries(papers, log) if papers is not None else None
+        lesson_paths = load_lessons(root)
+        total = len(docs) + (len(found[0]) if found else 0) + len(lesson_paths)
+        done = 0
+
+        def tick() -> None:
+            nonlocal done
+            done += 1
+            if progress:
+                progress(done, total)
+
+        if progress:
+            progress(0, total)
+
+        for pdf, module in docs:
+            rel = pdf.relative_to(root).as_posix()
+            index_one(pdf, rel, module.code, src=doc_source(sources, pdf, rel))
+            tick()
+
         if papers is not None:
-            found = _paper_entries(papers, log)
             if found is None:
                 seen.update(rel for rel, row in existing.items() if row["module"] == PAPERS)
             else:
                 entries, tags = found
                 for entry in entries:
-                    pdf = pdf_for(entry)
-                    if pdf is None:
-                        continue
-                    rel = paper_rel(papers, pdf)  # zotero:storage/…, relative to zotero_dir
-                    if rel in seen:
-                        log(f"skipped {entry.key}: same PDF as another entry ({rel})")
-                        continue
-                    meta = _PaperMeta(entry.key, entry.year, "; ".join(entry.authors),
-                                      ",".join(sorted(tags.get(entry.key, ()))))
-                    index_one(pdf, rel, PAPERS, entry, meta)
+                    try:
+                        pdf = pdf_for(entry)
+                        if pdf is None:
+                            continue
+                        rel = paper_rel(papers, pdf)  # zotero:storage/…, relative to zotero_dir
+                        if rel in seen:
+                            log(f"skipped {entry.key}: same PDF as another entry ({rel})")
+                            continue
+                        meta = _PaperMeta(entry.key, entry.year, "; ".join(entry.authors),
+                                          ",".join(sorted(tags.get(entry.key, ()))))
+                        index_one(pdf, rel, PAPERS, entry, meta)
+                    finally:
+                        tick()
 
         lesson_ids: set[str] = set()
-        for path in load_lessons(root):
+        for path in lesson_paths:
             try:
-                les = parse_lesson(path)
-            except ValueError as e:
-                log(f"skipped lesson {path}: {e}")
-                continue
-            if les.id in lesson_ids:
-                log(f"skipped lesson {path}: duplicate lesson id {les.id}")
-                continue
-            lesson_ids.add(les.id)
-            index_one(path, str(path), LESSONS, meta=_PaperMeta(les.id, les.year, "", "", les.project),
-                      src=SourceMeta(version=les.versions or None, superseded=les.superseded), lesson=les)
+                try:
+                    les = parse_lesson(path)
+                except ValueError as e:
+                    log(f"skipped lesson {path}: {e}")
+                    continue
+                if les.id in lesson_ids:
+                    log(f"skipped lesson {path}: duplicate lesson id {les.id}")
+                    continue
+                lesson_ids.add(les.id)
+                index_one(path, str(path), LESSONS, meta=_PaperMeta(les.id, les.year, "", "", les.project),
+                          src=SourceMeta(version=les.versions or None, superseded=les.superseded), lesson=les)
+            finally:
+                tick()
 
         if not full:
             conn.execute("BEGIN IMMEDIATE")
