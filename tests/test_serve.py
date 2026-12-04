@@ -139,3 +139,14 @@ def test_token_required_beyond_loopback(monkeypatch, tmp_path):
     monkeypatch.setenv("UNILIB_TOKEN_FILE", str(empty))
     with pytest.raises(SystemExit, match="empty"):
         serve.read_token()
+
+
+def test_idle_exit_waits_for_busy_jobs():
+    now = [0.0]
+    busy = [True]
+    gate = Gate(None, None, clock=lambda: now[0], busy=lambda: busy[0])
+    now[0] = 1000.0
+    assert gate.idle_for() == 0.0
+    busy[0] = False
+    now[0] = 1500.0
+    assert gate.idle_for() == 500.0  # idle counts from the last busy observation

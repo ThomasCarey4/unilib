@@ -24,18 +24,25 @@ SD_LISTEN_FDS_START = 3  # first fd systemd passes (sd_listen_fds(3))
 
 class Gate:
     """ASGI middleware: rejects HTTP requests without the bearer token (when one is set), declines
-    the GET event stream, and records activity, so `idle_for` is 0 while a request is in flight.
+    the GET event stream, and records activity, so `idle_for` is 0 while a request is in flight
+    or `busy()` (an index job is running).
     Event-stream responses (subscriptions) stop counting as in flight once they start."""
 
-    def __init__(self, app, token: str | None, clock: Callable[[], float] = time.monotonic):
+    def __init__(self, app, token: str | None, clock: Callable[[], float] = time.monotonic,
+                 busy: Callable[[], bool] = lambda: False):
         self.app = app
         self._expected = f"Bearer {token}".encode() if token else None
         self._clock = clock
         self._last = clock()
         self._inflight = 0
+        self._busy = busy
 
     def idle_for(self) -> float:
-        return 0.0 if self._inflight else self._clock() - self._last
+        if self._inflight or self._busy():
+            if not self._inflight:
+                self._last = self._clock()  # idle time counts from when the job ends
+            return 0.0
+        return self._clock() - self._last
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http":  # lifespan: starts the MCP session manager
@@ -153,6 +160,8 @@ def serve_http(mcp, host: str, port: int, idle_s: float | None, names: list[str]
     socket if there is one, else on host:port. idle_s=None never exits."""
     import uvicorn
 
+    from . import index_jobs
+
     sock = systemd_socket()
     if sock is None:
         sock = socket.create_server((host, port), family=socket.AF_INET6 if ":" in host else socket.AF_INET)
@@ -162,7 +171,7 @@ def serve_http(mcp, host: str, port: int, idle_s: float | None, names: list[str]
     # host="0.0.0.0": no DNS-rebinding Host check; the bearer token guards the endpoint instead.
     servers = mcp if isinstance(mcp, list) else [mcp]
     app = build_app(servers, host="127.0.0.1" if token is None else "0.0.0.0", names=names)
-    gate = Gate(app, token)
+    gate = Gate(app, token, busy=index_jobs.running)
     # Open subscription streams would otherwise hold an idle exit forever.
     server = uvicorn.Server(uvicorn.Config(gate, log_level="warning", timeout_graceful_shutdown=5))
 
