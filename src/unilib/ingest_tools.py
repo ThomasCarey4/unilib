@@ -14,7 +14,7 @@ from pathlib import Path
 
 from mcp.server.mcpserver import Image
 
-from . import cli
+from . import cli, index_jobs
 from .config import library_root
 from .index import index_library
 from .notebook import cell_count, sections
@@ -180,24 +180,62 @@ def ingest_unsort(file: str) -> str:
     return f"moved {file} -> _unsorted/{dest.name}"
 
 
+def _index_work(root: Path, full: bool):
+    def work(progress) -> str:
+        log: list[str] = []
+        embedder = _get_embedder()
+        with _lock:
+            s = index_library(root, embedder, full=full, log=log.append, progress=progress)
+        notes = [ln for ln in log if not ln.startswith("indexed ")]  # errors, removals, rebuilds, skips
+        out = (f"added {s.added}, updated {s.updated}, removed {s.removed}, unchanged {s.unchanged}, "
+               f"pages indexed {s.pages}, errors {s.errors}")
+        return "\n".join([out, *notes[:30]] + ([f"… {len(notes) - 30} more"] if len(notes) > 30 else []))
+    return work
+
+
+def _start(full: bool) -> tuple[index_jobs.Job, bool]:
+    root = library_root().resolve()
+    return index_jobs.start(root, full, _index_work(root, full))
+
+
 @mcp.tool()
 def index(full: bool = False) -> str:
     """Index new and changed library files so search sees them (after ingest_place/ingest_split).
+    Blocks until done; `unilib-client index` in a background shell does the same with progress.
 
     Args:
         full: rebuild the whole index (slow; only when asked)
     """
-    log: list[str] = []
-    try:
-        embedder = _get_embedder()
-        with _lock:
-            s = index_library(library_root(), embedder, full=full, log=log.append)
-    except Exception as e:
-        return f"Index failed: {type(e).__name__}: {e}"
-    notes = [ln for ln in log if not ln.startswith("indexed ")]  # errors, removals, rebuilds, skips
-    out = (f"added {s.added}, updated {s.updated}, removed {s.removed}, unchanged {s.unchanged}, "
-           f"pages indexed {s.pages}, errors {s.errors}")
-    return "\n".join([out, *notes[:30]] + ([f"… {len(notes) - 30} more"] if len(notes) > 30 else []))
+    job, _ = _start(full)
+    job.finished.wait()
+    return job.summary
+
+
+@mcp.tool()
+def index_start(full: bool = False) -> str:
+    """Start indexing in the background; returns a job id for `index_status`. If a job is
+    already running for this library, returns that one.
+
+    Args:
+        full: rebuild the whole index (slow; only when asked)
+    """
+    job, started = _start(full)
+    return f"job {job.id} {'started' if started else 'already running'}"
+
+
+@mcp.tool()
+def index_status(job: str) -> str:
+    """Progress of an index job: `running [done/total]`, or `ok`/`failed` and the summary.
+
+    Args:
+        job: the id `index_start` returned
+    """
+    j = index_jobs.get(job)
+    if j is None:
+        return f"unknown job {job} (server restarted?)"
+    if j.state == "running":
+        return f"running [{j.done}/{j.total}]"
+    return f"{j.state}\n{j.summary}"
 
 
 @mcp.tool()

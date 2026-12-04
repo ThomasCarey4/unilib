@@ -1,9 +1,10 @@
 import asyncio
+import re
 
 import pytest
 
 from helpers import KRR, SCI, FakeEmbedder, make_notebook, make_pdf
-from unilib import server
+from unilib import index_jobs, server
 
 
 def call(name, args=None):
@@ -18,6 +19,8 @@ def text(name, args=None):
 def fake_models(monkeypatch):
     monkeypatch.setattr(server, "_embedder", FakeEmbedder())
     monkeypatch.setattr(server.search_mod, "DEFAULT_RANK", server.search_mod.RankConfig(and_first=True))
+    yield
+    index_jobs._reset()
 
 
 def test_list_peek_place_index_search(lib):
@@ -65,3 +68,23 @@ def test_unsort_moves_without_clobbering(lib):
     out = text("ingest_unsort", {"file": "m.pdf"})
     assert out.startswith("moved m.pdf -> _unsorted/") and not (lib / "_ingest" / "m.pdf").exists()
     assert len(list((lib / "_unsorted").glob("*.pdf"))) == 2
+
+
+def test_index_start_and_status(lib):
+    make_pdf(lib / SCI / "L01_A.pdf", ["alpha"])
+    started = text("index_start")
+    job = re.match(r"job (\w+) (started|already running)", started)[1]
+    index_jobs.get(job).finished.wait(10)
+    status = text("index_status", {"job": job})
+    assert status.startswith("ok\nadded 1, updated 0, removed 0")
+    assert text("index_status", {"job": "zzz"}).startswith("unknown job zzz")
+
+
+def test_index_failure_text_unchanged(lib, monkeypatch):
+    from unilib import ingest_tools
+
+    def boom(*a, **k):
+        raise RuntimeError("disk")
+
+    monkeypatch.setattr(ingest_tools, "index_library", boom)
+    assert text("index") == "Index failed: RuntimeError: disk"
