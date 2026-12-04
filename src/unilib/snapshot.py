@@ -24,6 +24,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+from html import unescape
 import shutil
 import subprocess
 import tempfile
@@ -240,7 +241,9 @@ def _html_snapshot(s: Snapshot, dest: Path, fetched: str, log: Callable[[str], N
         html = _fetch(url).decode("utf-8", errors="replace")
         md = html_to_markdown(html)
         m = re.search(r"^# (.+)$", md, re.M)
-        title = m.group(1).strip() if m else Path(url.rstrip("/")).stem
+        t = re.search(r"<title[^>]*>(.*?)</title>", html, re.S | re.I)
+        title = (m.group(1).strip() if m else " ".join(unescape(t.group(1)).split()) if t
+                 else Path(url.rstrip("/")).stem)
         path = dest / f"{kebab(title) or 'Page'}.md"
         n = 2
         while path.exists():

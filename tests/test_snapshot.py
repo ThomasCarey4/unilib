@@ -265,3 +265,35 @@ licence = "CC BY-SA 4.0"
     (out,) = run_snapshot(root, "gfonts", log=lambda s: None)
     heads = [s.heading for s in sections(out)]
     assert any(h.endswith("Line Length") for h in heads) and not any(h.endswith("Content") for h in heads)
+
+
+def test_html_to_markdown_tables_without_end_tags():
+    """Bikeshed (W3C specs) omits </td>, </th> and </tr>; the text after the table must survive."""
+    md = html_to_markdown("<table class=data><thead><tr><th>Name<th>x<tbody><tr><td>D50<td>0.3457"
+                          "<tr><td>D65<td>0.3127</table><p>After the table.</p>")
+    assert "| Name | x |" in md and "| D50 | 0.3457 |" in md and "| D65 | 0.3127 |" in md
+    assert "After the table." in md
+
+
+def test_html_to_markdown_heading_links_keep_text_only():
+    md = html_to_markdown("<h1>Understanding SC 1.1.1: <a href='https://www.w3.org/TR/WCAG22/#x'>Non-text Content</a>"
+                          " (Level A)</h1><p>see <a href='https://x.org'>docs</a></p>")
+    assert "# Understanding SC 1.1.1: Non-text Content (Level A)" in md
+    assert "see docs (https://x.org)" in md
+
+
+def test_html_snapshot_titles_from_title_tag_without_h1(tmp_path):
+    page = tmp_path / "spec.html"
+    page.write_text("<html><head><title>CSS Color Module Level 4</title></head><body>"
+                    "<div class=head><h1>CSS Color Module Level 4</h1></div><main><h2>1. Introduction</h2>"
+                    "<p>Colours.</p></main></body></html>")
+    root = tmp_path / "Lib"
+    (root / "TSDB").mkdir(parents=True)
+    (root / "_ingest").mkdir()
+    (root / "modules.toml").write_text(MODULES)
+    (root / "sources.toml").write_text(f'[[snapshot]]\nid = "spec"\nmode = "html"\nurls = ["file://{page}"]\n'
+                                       'version = "test"\nlicence = "W3C"\n')
+    (out,) = run_snapshot(root, "spec", log=lambda s: None)
+    meta, body = read(out)
+    assert meta["title"] == "CSS Color Module Level 4" and out.name == "CSS-Color-Module-Level-4.md"
+    assert "Colours." in body

@@ -25,6 +25,21 @@ class _Converter(HTMLParser):
         self.cell: list[str] | None = None
         self.table_rows: list[list[str]] = []
         self.href: list[str | None] = []
+        self.heading = False
+
+    # Table end tags are optional in HTML (Bikeshed specs omit them): close what is open.
+    def _close_cell(self) -> None:
+        if self.cell is not None:
+            if self.row is not None:
+                self.row.append(" ".join("".join(self.cell).split()).replace("|", "\\|"))
+            self.cell = None
+
+    def _close_row(self) -> None:
+        self._close_cell()
+        if self.row is not None:
+            if self.row:
+                self.table_rows.append(self.row)
+            self.row = None
 
     def _emit(self, s: str) -> None:
         if self.cell is not None:
@@ -39,6 +54,7 @@ class _Converter(HTMLParser):
         if self.skip:
             return
         if re.fullmatch(r"h[1-6]", tag):
+            self.heading = True
             self._emit("\n\n" + "#" * int(tag[1]) + " ")
         elif tag == "pre":
             self.pre += 1
@@ -64,9 +80,14 @@ class _Converter(HTMLParser):
             self.href.append(dict(attrs).get("href"))
         elif tag == "table":
             self.table_rows = []
-        elif tag == "tr":
-            self.row = []
+        elif tag in ("tr", "thead", "tbody", "tfoot"):
+            self._close_row()
+            if tag == "tr":
+                self.row = []
         elif tag in ("td", "th"):
+            self._close_cell()
+            if self.row is None:
+                self.row = []
             self.cell = []
         elif tag in _BLOCK:
             self._emit("\n\n")
@@ -78,6 +99,7 @@ class _Converter(HTMLParser):
         if self.skip:
             return
         if re.fullmatch(r"h[1-6]", tag):
+            self.heading = False
             self._emit("\n\n")
         elif tag == "pre":
             self.pre = max(0, self.pre - 1)
@@ -94,15 +116,14 @@ class _Converter(HTMLParser):
             self._emit("\n\n")
         elif tag == "a" and self.href:
             href = self.href.pop()
-            if href and href.startswith(("http://", "https://")):
+            if href and href.startswith(("http://", "https://")) and not self.heading:
                 self._emit(f" ({href})")
-        elif tag in ("td", "th") and self.cell is not None and self.row is not None:
-            self.row.append(" ".join("".join(self.cell).split()).replace("|", "\\|"))
-            self.cell = None
-        elif tag == "tr" and self.row is not None:
-            self.table_rows.append(self.row)
-            self.row = None
+        elif tag in ("td", "th"):
+            self._close_cell()
+        elif tag == "tr":
+            self._close_row()
         elif tag == "table":
+            self._close_row()
             lines = []
             for i, r in enumerate(self.table_rows):
                 lines.append("| " + " | ".join(r) + " |")
