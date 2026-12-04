@@ -215,7 +215,7 @@ def _git_snapshot(s: Snapshot, dest: Path, fetched: str, log: Callable[[str], No
                 except MarkdownError:
                     meta, body = {}, f.read_text(encoding="utf-8", errors="replace")
                 ftitle = substitute(str(meta.get("title") or meta.get("api_name")
-                                        or Path(rel).stem.replace("-", " ").title()), s.variables)
+                                        or _file_title(Path(rel))), s.variables)
                 body = substitute(clean_mdx(inline_partials(body, repo, s.partials)), s.variables)
                 parts.append(f"# {ftitle}\n\nSource: {base}/{rel}\n\n{_demote(body).strip()}\n")
             doc = _front({"title": f"{title}", "version": s.version, "licence": s.licence, "fetched": fetched,
@@ -225,6 +225,12 @@ def _git_snapshot(s: Snapshot, dest: Path, fetched: str, log: Callable[[str], No
             out.append(path)
         log(f"{len(files)} files from {commit[:12]} → {len(out)} markdown documents")
         return out
+
+
+def _file_title(rel: Path) -> str:
+    """A title from the file name, or from its folder when the name is generic (content.md, index.md)."""
+    name = rel.parent.name if rel.stem.lower() in ("content", "index", "readme") and rel.parent.name else rel.stem
+    return name.replace("-", " ").replace("_", " ").title()
 
 
 def _html_snapshot(s: Snapshot, dest: Path, fetched: str, log: Callable[[str], None]) -> list[Path]:

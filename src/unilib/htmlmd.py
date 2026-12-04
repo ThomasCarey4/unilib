@@ -132,7 +132,7 @@ def html_to_markdown(html: str) -> str:
     c = _Converter()
     c.feed(main_content(html))
     c.close()
-    text = "".join(c.out)
+    text = "".join(c.out).replace("\u00ad", "")  # soft hyphens split words for search
     text = re.sub(r"[ \t]+\n", "\n", text)
     text = re.sub(r"\n{3,}", "\n\n", text)
     return "\n".join(line.strip() if not line.startswith(" ") else line.rstrip() for line in text.split("\n")).strip() + "\n"

@@ -232,3 +232,36 @@ licence = "IETF Trust"
     meta, body = read(out)
     assert out.name == "rfc8446.md" and meta["source_url"].endswith("rfc8446.txt")
     assert any(sec.heading.endswith("7.5. Exporters") for sec in sections(out))
+
+
+def test_html_to_markdown_strips_soft_hyphens():
+    md = html_to_markdown("<p>ty­pog­ra­phy and line&shy;length</p>")
+    assert "typography and linelength" in md and "­" not in md
+
+
+def test_git_snapshot_titles_content_files_by_folder(tmp_path):
+    repo = tmp_path / "fontsrepo"
+    lesson = repo / "knowledge" / "using_type" / "lessons" / "line_length"
+    lesson.mkdir(parents=True)
+    (lesson / "content.md").write_text("Keep lines to 45–90 characters.\n")
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "add", ".")
+    _git(repo, "commit", "-q", "-m", "docs")
+    root = tmp_path / "Lib"
+    (root / "TSDB").mkdir(parents=True)
+    (root / "_ingest").mkdir()
+    (root / "modules.toml").write_text(MODULES)
+    (root / "sources.toml").write_text(f'''
+[[snapshot]]
+id = "gfonts"
+mode = "git"
+url = "{repo}"
+ref = "main"
+paths = ["knowledge/*/lessons/*/content.md"]
+group = 2
+version = "test"
+licence = "CC BY-SA 4.0"
+''')
+    (out,) = run_snapshot(root, "gfonts", log=lambda s: None)
+    heads = [s.heading for s in sections(out)]
+    assert any(h.endswith("Line Length") for h in heads) and not any(h.endswith("Content") for h in heads)
