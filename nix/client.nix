@@ -78,7 +78,7 @@ in
           password_file = "/run/secrets/unilib-webdav";
         };
       };
-      description = "Contents of ~/.config/unilib/client.toml ([papers], [webdav]); empty writes no file.";
+      description = "Contents of ~/.config/unilib/client.toml ([papers], [webdav]; [server] is filled in from claudeCode); empty writes no file.";
     };
 
     ingestSkill.enable = lib.mkEnableOption "the /ingest skill at ~/.claude/skills/ingest";
@@ -128,6 +128,14 @@ in
 
   config = lib.mkIf cfg.enable {
     home.packages = [ cfg.package ];
+
+    # [server]: where `unilib-client index` starts and follows index jobs (same endpoints and token
+    # as the MCP servers registered below).
+    programs.unilib-client.settings.server = lib.mkIf cfg.claudeCode.register {
+      url = cfg.claudeCode.serverUrl;
+      token_file = cfg.claudeCode.tokenFile;
+      libraries = lib.mapAttrs (_: l: l.url) cfg.claudeCode.extraLibraries;
+    };
 
     xdg.configFile."unilib/client.toml" = lib.mkIf (cfg.settings != { }) {
       source = (pkgs.formats.toml { }).generate "unilib-client.toml" cfg.settings;

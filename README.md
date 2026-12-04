@@ -122,6 +122,8 @@ By default the server runs as a `unilib` system user with `ProtectHome=true`. To
 1. Upload the files: `uvx --from ~/src/unilib unilib-client drop slides.pdf deck.pptx` (or copy them into `_ingest/` over WebDAV).
 2. Run `/ingest` in Claude Code. It classifies each file by module, proposes names and split points for combined decks, and waits for your approval. Then it places the files and indexes them, all through the server's tools.
 
+Indexing runs as a job on the server. `/ingest` starts it with `unilib-client index [--library eng] [--full]`, which follows the job and prints `[done/total]`, run under `cc-progress` in a background shell so Claude Code's statusline shows the progress and Claude is woken when it ends. The client reads `[server]` (url, token_file, libraries) from `client.toml`, which the Home Manager module fills in from `claudeCode`. Behind it are the `index_start` and `index_status` tools; the `index` tool starts a job and waits for it. While a job runs, the server's idle exit waits.
+
 On the server you can do the same by hand:
 
 ```bash

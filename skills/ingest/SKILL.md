@@ -5,7 +5,7 @@ description: Import lecture slides, notebooks, books, reference docs and web/git
 
 # Ingest slides and notebooks into the library
 
-Everything runs on the unilib server through its MCP tools (`ingest_list`, `ingest_peek`, `ingest_outline`, `ingest_convert`, `ingest_place`, `ingest_split`, `ingest_unsort`, `ingest_snapshot`, `index`, `list_library`). File names are relative to the library's `_ingest/` drop zone. Users put files there over WebDAV (a file manager, or `unilib-client drop FILE…`).
+Everything runs on the unilib server through its MCP tools (`ingest_list`, `ingest_peek`, `ingest_outline`, `ingest_convert`, `ingest_place`, `ingest_split`, `ingest_unsort`, `ingest_snapshot`, `index`, `list_library`), except indexing, which `unilib-client index` follows from a local shell so its progress shows. File names are relative to the library's `_ingest/` drop zone. Users put files there over WebDAV (a file manager, or `unilib-client drop FILE…`).
 
 **Which library:** each library has its own MCP server and drop zone: `unilib` for the uni library, `unilib-eng` for the engineering references. Use the tools of the library being added to; never mix them in one run.
 
@@ -59,5 +59,9 @@ If the unilib tools are unavailable (the server is unreachable), stop and tell t
    - **Books:** take the `--part` values and the `--skip` values from step 4's proposal and pass them as `parts` and `skip`.
    - **Low-confidence files:** `ingest_unsort(file)` moves it to `_unsorted/`.
    - Report any `duplicate:` lines; the exact copy was dropped.
-7. **Index:** run `index` and report the counts.
+7. **Index:** with Bash, in the background (`run_in_background`), run
+   `cc-progress -l index -- unilib-client index` (add `--library eng` for the engineering library).
+   It prints `[done/total]`, which the statusline shows as a progress circle, and you are woken when
+   it exits. Tell the user it is indexing, then report the summary it prints. If Bash or
+   `unilib-client` is not available, run the `index` tool instead (it blocks until done).
 8. **Summarise:** what went where, what was split, duplicates, and anything left in `_ingest/` or `_unsorted/`. There is no commit: the library lives on the server, outside git.

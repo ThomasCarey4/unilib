@@ -54,4 +54,4 @@ Don't write one for things the code or a commit message already says, for guesse
    - Never put a lesson under a public subtree or into a public repo. For SerenLink, `signalkCompressor/` is public, so put lessons at the repo root's `docs/lessons/`.
    - Keep secrets, tokens and customer data out.
 6. **Commit the note** in the project repo, following that repo's commit rules.
-7. **Index it.** The desktop picks the note up once the repo is pulled there and the library is indexed: a nightly timer runs, or the user can run `index` on `unilib-eng`. Tell the user the note is searchable after that, not before.
+7. **Index it.** The desktop picks the note up once the repo is pulled there and the library is indexed: a nightly timer runs, or you can run `cc-progress -l index -- unilib-client index --library eng` in a background shell (the `index` tool on `unilib-eng` if there is no shell). Tell the user the note is searchable after that, not before.

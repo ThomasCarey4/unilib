@@ -11,7 +11,7 @@ Machine-specific setup (hosts, paths, how this deployment is wired) is in `CLAUD
 One distribution, two roles:
 
 - **Server** (the `server` extra; the dev group includes it):
-  - `unilib-mcp` serves MCP over stateless streamable HTTP with these tools: `search`, `get_page`, `list_library`, `ingest_list`, `ingest_peek`, `ingest_outline`, `ingest_convert`, `ingest_place`, `ingest_split`, `ingest_unsort`, `ingest_snapshot` and `index`. Each library gets its own endpoint (first `/mcp`, others `/<name>/mcp`).
+  - `unilib-mcp` serves MCP over stateless streamable HTTP with these tools: `search`, `get_page`, `list_library`, `ingest_list`, `ingest_peek`, `ingest_outline`, `ingest_convert`, `ingest_place`, `ingest_split`, `ingest_unsort`, `ingest_snapshot`, `index`, `index_start` and `index_status`. Each library gets its own endpoint (first `/mcp`, others `/<name>/mcp`).
   - `unilib` is the server-side CLI.
   - The server is long-running (or socket-activated), so code changes take effect only after it restarts or idles out.
 - **Client** (the base install: stdlib + `mcp`, no torch or pymupdf):
@@ -107,10 +107,11 @@ Tests:
   - **Database access:** reads are read-only. For a missing index, a busy DB or an unavailable model, tools return a message string instead of raising.
   - **`get_page`:** takes the hit's `path` and `page` (not the orig page) and returns the page text plus a PNG render for PDFs, or the section text for notebooks.
   - **`serve.py`:**
-    - Wraps the stateless streamable-HTTP app in `Gate`, which checks the bearer token and tracks in-flight requests and last activity.
+    - Wraps the stateless streamable-HTTP app in `Gate`, which checks the bearer token and tracks in-flight requests and last activity. A running index job (`index_jobs.running`) also counts as activity, so the idle exit never cuts one short.
     - Takes the listening socket from systemd (`LISTEN_FDS`; `LISTEN_PID` may be the parent, because `uv run` starts Python as a child).
     - `exit_when_idle` stops uvicorn after the idle timeout.
   - **`ingest_tools.py`:** runs the CLI commands in-process on files under `<library>/_ingest/`, refusing paths outside it. Writes and the captured stdout are serialised under one lock.
+  - **Index jobs** (`index_jobs.py`, stdlib only): `index_start` runs `index_library` in a thread (one per library, under the same lock), and `index_status` reports `running [done/total]` or the summary. `index` starts a job and waits. `unilib-client index` polls them over MCP, printing `[done/total]` for `cc-progress`; it reads `[server]` from `client.toml`.
 - **Eval** (`evaluate.py`):
   - Query sets are private to each library (`<library>/eval/{golden,holdout,holdout2}.toml`). Answers are `path:page` entries.
   - Metrics: hit@1, hit@3, MRR and p50/p95 latency. `test_eval_golden.py` enforces thresholds (adopted scores minus 0.05).

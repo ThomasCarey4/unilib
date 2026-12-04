@@ -11,3 +11,12 @@ zotero_dir = "~/Zotero"
 url = "http://server.example:8091"
 user = "unilib"
 password_file = "~/.config/unilib/webdav-password"
+
+# The server's MCP endpoints and bearer token, for `unilib-client index`. The Home Manager module
+# writes this from programs.unilib-client.claudeCode.
+[server]
+url = "http://server.example:8095/mcp"
+token_file = "~/.config/unilib/mcp-token"
+
+[server.libraries]
+unilib-eng = "http://server.example:8095/eng/mcp"
